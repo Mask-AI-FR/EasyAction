@@ -7,11 +7,13 @@ import type { PiplinerEnv } from "./config/env.ts";
 import { renderError, renderNotFound } from "./exceptions/errorHandler.ts";
 import { apiRouter } from "./routers/api.ts";
 import { authRouter, type AuthDeps } from "./routers/auth.ts";
+import { desktopAuthRouter } from "./routers/desktopAuth.ts";
 import { healthRouter } from "./routers/health.ts";
 import { setupRouter } from "./routers/setup.ts";
 import { setupGate } from "./middleware/setupGate.ts";
 import { deriveDataKey, deriveRecoveryCodeKey } from "./security/dataCipher.ts";
 import { DashboardCollector } from "./services/dashboardCollector.ts";
+import { DesktopSignIns } from "./services/desktopSignIn.ts";
 import { GitHubTokens } from "./services/githubTokens.ts";
 import type { SessionStore } from "./services/sessions.ts";
 import { isConfigured, readSettings, SettingsMissingError, type EffectiveSettings } from "./services/settings.ts";
@@ -27,12 +29,14 @@ export function buildApp(env: PiplinerEnv, db: Database): Hono {
   const sessions: SessionStore = { db, dataKey, policy: env.sessions, auditRetentionDays: env.auditRetentionDays };
   // Réglages du site relus à chaque appel (services/settings.ts) : une modification vaut aussitôt.
   const settings = (): EffectiveSettings => readSettings(db, dataKey);
+  const tokens = new GitHubTokens(sessions, () => settings().github);
   const deps: AuthDeps = {
     env,
     key: deriveSessionKey(env.sessionSecret),
     cookies: cookiePolicyFor(env.appOrigin),
     sessions,
-    tokens: new GitHubTokens(sessions, () => settings().github),
+    tokens,
+    desktop: new DesktopSignIns((token) => tokens.revokeQuietly(token, "/auth/desktop/session")),
     twoFactor: { sessions, recoveryKey: deriveRecoveryCodeKey(env.dataEncryptionKey), policy: env.twoFactor },
     settings,
     dashboard: new DashboardCollector(),
@@ -42,6 +46,7 @@ export function buildApp(env: PiplinerEnv, db: Database): Hono {
   // Sans connexion à GitHub, seule l'installation répond (`middleware/setupGate.ts`).
   app.use("*", setupGate(() => isConfigured(db, dataKey)));
   app.route("/", healthRouter);
+  app.route("/auth/desktop", desktopAuthRouter(deps));
   app.route("/auth", authRouter(deps));
   // AVANT `/api` : l'installation répond sans session ; les gardes de `/api` ne s'exécutent pas pour elle.
   app.route("/api/setup", setupRouter(deps));

@@ -2,7 +2,7 @@
 
 What EasyActions stores, how sign-in and sessions work, and what happens on each security-relevant
 failure. Verified against the code on 25 September 2026, at the end of milestone **M8** (statistics
-dashboard).
+dashboard); what concerns the desktop app, on 28 December 2026.
 The overall design is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 1. What EasyActions stores
@@ -29,6 +29,16 @@ Every query lives in `server/repositories/` (one module per table).
   the sign-in page opens without a session (ended or expired, `app/pages/login.ts`), so the next person
   on a shared browser never sees them. The web app
   keeps its selection, the runs it follows and a 60-second read cache in memory.
+- **The desktop app** (`desktop/`) keeps two things on the computer, and never the person's login or name,
+  nor a GitHub token:
+  - **its session cookie** (the same random id), in the system's secret storage (Secret Service: GNOME
+    Keyring, KWallet…). The entry carries the server's address in its `url` attribute
+    (`easyactions:<address>`) and the label `zed-github-account`, which the gpui library does not let
+    us change. It is erased at sign-out and as soon as the server refuses it. Without secret storage
+    the session stays in memory only (fail open: sign in again next time, and the window says so);
+  - **`~/.local/share/easyactions/desktop.json`** (mode `0600`): light or dark, the last organization
+    and the pipeline chosen for each repository. The last two are erased at sign-out and at the end of
+    the session, as in the browser; if the file cannot be rewritten, it is deleted (fail closed).
 - The logs hold no personal data at all (§9).
 - **The dashboard (M8) stores nothing in the database.** Commit authors' logins and e-mails exist only
   in server memory during one collection; the result kept in memory for "Dashboard: seconds a result is
@@ -71,6 +81,43 @@ Every query lives in `server/repositories/` (one module per table).
   to it; use https on a shared machine.
 - **Each request** reads the session row (missing or expired → `401`); "last seen" is written at most
   once a minute.
+
+**The desktop app signs in through the browser** (RFC 8252, return on the loopback address), because
+GitHub refuses to be shown inside another program. The steps are drawn in
+[its design, §4](superpowers/specs/2026-12-27-desktop-app-design.md#4-sign-in). What protects it:
+
+- The app draws a random secret (the verifier) and opens `/auth/desktop/start` with its SHA-256 (the
+  challenge) and a port it listens on. Both travel in the encrypted flow cookie.
+- The server sends the browser back only to `http://127.0.0.1:<port>/signed-in`: nothing else in that
+  address can be chosen, so it leads to no other site.
+- What travels there is a one-time code, never a session or a token. It works once, for 60 seconds, and
+  only with the verifier, which never leaves the app before that. A wrong verifier destroys the code.
+- Until then the person's GitHub tokens wait in the server's memory (`server/services/desktopSignIn.ts`).
+  If nobody comes, they are revoked: no session exists that nobody holds.
+- GitHub always shows its choice of account (`prompt=select_account`). Otherwise somebody who has already
+  authorized the app would see nothing, and a link opened by another program of the computer would be
+  enough to give that program a code.
+- The app accepts only an answer that carries its own challenge, which a web page cannot know: calling
+  the app's port changes nothing. Nobody else's session can come in through the browser either, because
+  the server compares `state` before it exchanges any code.
+- Two known limits. A page open in the same browser while the app waits can send it to `/auth/callback`:
+  the sign-in then fails, nothing is given away, and the person starts again. And a program that already
+  runs with the person's rights can read what their browser is asked to open, challenge included: this
+  protects from pages, not from such a program.
+- A server on this computer is called directly, even when the network has a proxy (`HTTP_PROXY`…): that call
+  is plain http, so the proxy would read the session cookie. Any other server is https, which a proxy only
+  carries, encrypted.
+- The browser gets no EasyActions session, and the one it had stays open. The app's session is an ordinary
+  one: today's code is still required, it counts in `SESSIONS_PER_USER_MAX`, and the history and the
+  Account page list it like the others.
+
+| Failure | Direction |
+|---|---|
+| Port or challenge malformed | **Closed**: `400`, no sign-in starts |
+| Code unknown, used, late, or claimed with another verifier | **Closed**: `401`, the same answer for all |
+| The person cancels, or GitHub refuses | **Closed**: the app gets the reason, never a code |
+| Nobody claims the code within 60 seconds | **Closed**: the access token is revoked, both tokens are forgotten |
+| The server stops during those 60 seconds | **Open**: both tokens are forgotten without being revoked; the access token expires within 8 hours |
 
 ## 4. The daily code (two-step verification, M6)
 
@@ -243,7 +290,8 @@ Every query lives in `server/repositories/` (one module per table).
   sessions and your user row are deleted (your history entries lose their ids), the WAL is
   checkpointed, and your GitHub tokens are revoked (fail open). Your GitHub account and repositories
   are not touched; you may sign in again later — access itself is governed by GitHub (organization
-  membership and the app's installation).
+  membership and the app's installation). The desktop app cannot be reached from the server: it erases
+  what it keeps on the computer (§1) the next time it calls the server, or opens.
 
 ## 9. Other protections
 
@@ -254,7 +302,7 @@ Every query lives in `server/repositories/` (one module per table).
   default branch (production for MaskAI), the Run button stays disabled until the organization's name
   is typed. The dialog is only a convenience: the server re-validates names, branch, workflow id, cap,
   session and `Origin`. The browser selects repositories and workflows, never raw GitHub URLs. A
-  dispatch is never retried.
+  dispatch is never retried. The desktop app shows the same list and asks for the same name.
 - **Headers** (`hono/secure-headers`, `server/app.ts`), on every Hono response including the
   production page: CSP `default-src 'self'; base-uri 'none'; font-src 'self' data:; form-action 'self';
   frame-ancestors 'none'; img-src 'self' <GitHub avatars>; object-src 'none'`, `X-Frame-Options: DENY`,

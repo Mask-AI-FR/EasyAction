@@ -9,3 +9,6 @@ data/
 .DS_Store
 .idea/
 *.zip
+
+# Construction de l'application de bureau (Rust).
+desktop/target/

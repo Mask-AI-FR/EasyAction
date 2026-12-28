@@ -27,6 +27,7 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#getting-started">Getting started</a> ·
+  <a href="#desktop-app">Desktop app</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="#security">Security</a> ·
   <a href="#development">Development</a> ·
@@ -82,8 +83,10 @@ repository with its branches and workflows, plus the live status of each one. Yo
   stays locked until you type the organization's name.
 - **Live tracking.** Started runs are checked with an adaptive polling interval. If their state can't be
   confirmed, they show "Status unknown" and a link to GitHub. The app never guesses a result.
-- **Desktop window.** `bun run desktop` opens EasyActions in its own window. You can also install it
-  from Brave, Chrome or Edge.
+- **Desktop app for Linux.** A native window to find repositories, run their pipelines with the same
+  confirmation and follow them live, in light or dark. See [Desktop app](#desktop-app).
+- **The website in its own window.** `bun run desktop` opens EasyActions in a window without browser
+  tabs. You can also install it from Brave, Chrome or Edge.
 - **GitHub Enterprise Server** and GHE.com are supported through two settings.
 
 ## How it works
@@ -96,12 +99,16 @@ Browser ── same origin ──▶ Bun + Hono
                             └─ any other path            → app/     (TiniJS + Lit web app)
 ```
 
+The [desktop app](#desktop-app) calls the same server. It never talks to GitHub itself and never
+receives a GitHub token.
+
 | Folder | Contents |
 |---|---|
 | `app/` | The web app: TiniJS on Lit, Tailwind CSS v4, MASKAI design tokens with an EasyActions brand layer |
 | `server/` | The Hono server: auth, sessions, API routes, GitHub adapters, SQLite database (schema, repositories), config, logging |
 | `domain/` | Framework-free logic and types shared by both sides (API contract, dispatch plan, polling policy, dashboard statistics) |
-| `scripts/` | Production build, database, settings and user commands, and the desktop launcher |
+| `desktop/` | The desktop app for Linux: Rust with [gpui-kit](https://gpui-kit.com), on the same API |
+| `scripts/` | Production build, database, settings and user commands, the website's own-window launcher, and the generator of the desktop app's types |
 | `tests/` | Unit and integration tests. GitHub is replaced by a real local fake HTTP server |
 
 Every design choice, the full list of routes, and the behaviour on each kind of failure are described
@@ -258,6 +265,53 @@ bun run users:promote your-github-login
 Reload the page: an **Administration** section (Settings, Users, History) appears in the sidebar.
 Other admins can then be made from the Users page.
 
+## Desktop app
+
+A native window for Linux, for what you do every day: find repositories, choose a branch and a
+pipeline, run, and follow the runs live. The first setup, the dashboard, your account and the admin
+pages stay on the website; the app has links to them.
+
+There is no package yet: you build it from this repository. It needs a running EasyActions server,
+[Rust](https://rustup.rs) 1.100.1, a Vulkan driver, and these packages:
+
+**Debian / Ubuntu**
+
+```bash
+sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers
+```
+
+**Arch Linux**
+
+```bash
+sudo pacman -S --needed base-devel fontconfig wayland libx11 libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader
+```
+
+Then, in the repository folder, with the address of your server:
+
+```bash
+cd desktop
+APP_ORIGIN=http://127.0.0.1:8094 cargo run --release --locked
+```
+
+If you installed EasyActions from a package on this computer, leave `APP_ORIGIN` out: the app reads it
+from `~/.config/easyactions/env`. If the build runs out of memory, add `-j 4`.
+
+**Sign in with GitHub** opens your browser, then the app asks for today's 6-digit code, like the
+website. Your sign-in is kept in the password storage of your system (GNOME Keyring, KWallet…). Without
+one, the app works and asks you to sign in again the next time.
+
+Runs you start from the app are followed until they end, even when its window is behind others. If a
+start gets no answer, the app never sends it again by itself: it asks you to check GitHub first.
+
+| Key | What it does |
+|---|---|
+| `Ctrl F` | Find a repository |
+| `Up`, `Down` | Move in the list |
+| `Space` | Tick the current repository |
+| `Ctrl Enter` | Ask to run what is ticked |
+| `F5` | Refresh |
+| `Esc` | Close the menu or the dialog |
+
 ## Configuration
 
 Configuration has two places:
@@ -298,7 +352,7 @@ Website settings (setup page, then Settings page):
 | Pipelines per bulk run | Max pipelines one bulk run may start | `50` |
 | Dispatches sent at the same time | Parallel requests to GitHub | `3` |
 | Live status: minimum seconds between checks | Polling floor | `10` |
-| Live status: minutes runs are followed | Then "Status unknown" | `30` |
+| Live status: minutes runs are followed | Then "Status unknown" on the website. The desktop app goes on, less often | `30` |
 | Dashboard: repositories read | The most recently pushed first (1–500) | `50` |
 | Dashboard: runs read per repository and period | GitHub lists 1,000 at most (100–1000) | `500` |
 | Dashboard: commits read per repository | All branches, both periods (100–10000) | `2000` |
@@ -329,6 +383,9 @@ server back in setup mode and prints a new setup code.
   could start the same deployment twice.
 - **Privacy-safe logs.** Logs are JSON lines built from a fixed list of allowed fields. They never
   contain tokens, request bodies, headers or personal data.
+- **The desktop app signs in through your browser.** It gets a code that works once, for 60 seconds,
+  and only for the app that asked. Its session goes to the password storage of your system; the app
+  never writes it to a file.
 
 > **Warning:** a `workflow_dispatch` run usually deploys something. Test with a sandbox repository
 > that has a no-op workflow, never with production workflows.
@@ -347,12 +404,19 @@ Check gate. All of these must pass before a change is considered done:
 bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && bun audit --audit-level=high
 ```
 
+The desktop app has its own, to run in `desktop/`:
+
+```bash
+cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
+```
+
 | Script | What it does |
 |---|---|
 | `bun run dev` | Dev server with hot reload (`server/dev.ts`) |
 | `bun run build` | Builds the web app into `dist/app` (`scripts/buildApp.ts`) |
 | `bun run start` | Production server (`server/index.ts`) |
-| `bun run desktop` | Opens EasyActions in its own window (`scripts/desktop.ts`) |
+| `bun run desktop` | Opens the website in its own window (`scripts/desktop.ts`) |
+| `bun scripts/desktopTypes.ts` | Writes the desktop app's types and rule examples again, after a change in `domain/` |
 | `bun run db:migrate` | Creates or upgrades the SQLite database (server stopped) |
 | `bun run db:status` | Tells whether the database is ready |
 | `bun run db:rollback` | Removes the last migration (`--yes` when it deletes data) |
@@ -370,6 +434,7 @@ Project conventions:
 - Every error body has the shape `{ detail: { code, message } }`.
 - Logs go only through `server/config/logger.ts`.
 - Components use shadow DOM and only MASKAI semantic classes.
+- In `desktop/`, only `src/server_api.rs` calls the server, and generated files are never edited by hand.
 
 The tests check the design rules. The full rules are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -382,7 +447,8 @@ Contributions are welcome: bug reports, fixes and improvements.
 2. For a larger change, open an issue first so the approach can be agreed before you write code.
 3. Fork the repository and branch from `main`.
 4. Keep the change focused. Add a test that fails without it, and update the docs it affects.
-5. Run the [check gate](#development). CI runs the same command on every pull request to `main`.
+5. Run the [checks](#development) of the part you changed. CI runs the same commands, all of them, on
+   every pull request to `main`.
 6. Open a pull request that explains what changed and why.
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before your first change. It explains the reasons

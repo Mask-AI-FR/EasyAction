@@ -5,6 +5,7 @@ How the app is built today and why. Its product name is **EasyActions** (maintai
 and the logs, so that renaming broke nothing and signed nobody out. Verified against the code on
 25 September 2026, at the end of milestone **M8** (database, "stay signed in", history, Account page,
 daily authenticator code, admin pages, statistics dashboard — see [DASHBOARD.md](DASHBOARD.md)).
+The desktop app ([§13](#13-desktop-app)) was added, and what it changes here verified, on 28 December 2026.
 Sign-in, sessions, stored data and the security measures are described in
 **[SECURITY.md](SECURITY.md)**. Everything under [§12](#12-planned-not-implemented) is planned, not built.
 
@@ -53,6 +54,7 @@ All versions are pinned exactly (`bunfig.toml`: `exact = true`, `peer = false`).
 | Styling | Tailwind CSS 4.2.1 through `bun-plugin-tailwind` 0.1.2, `tw-animate-css` 1.4.0, the MASKAI tokens (§9) |
 | Charts | Chart.js 4.5.1 (bar charts only), colours from the MASKAI tokens ([DASHBOARD.md §7](DASHBOARD.md#7-display)) |
 | Language | TypeScript 5.9.3, strict; two programs: `tsconfig.json` (server, domain, scripts, tests) and `app/tsconfig.json` (browser) |
+| Desktop app | Rust 1.100.1 and gpui-kit 1.1.0; every library pinned in `desktop/Cargo.toml` and `Cargo.lock` ([§13](#13-desktop-app)) |
 | Tests | `bun test`; GitHub is faked by a real local HTTP server (`tests/support/fakeGithub.ts`) |
 
 ## 3. Components
@@ -71,6 +73,8 @@ Browser ── same origin ──▶ one Bun process
                             └─ any other path            → the web app (app/)
                                  dev:  server/dev.ts  — Bun bundles app/index.html on the fly (hot reload)
                                  prod: server/index.ts — Hono serves dist/app, built by scripts/buildApp.ts
+
+Desktop app (desktop/, §13) ── /auth/*, /api/* ──▶ the same process
 ```
 
 - `domain/` holds framework-free code shared by both sides; `domain/apiContract.ts` is the single
@@ -94,7 +98,8 @@ Browser ── same origin ──▶ one Bun process
   the minimum; no check while the tab is hidden. Tracking stops when every run is finished, after three
   failures in a row, or after `RUN_TRACK_MAX_MINUTES`; unfinished runs then show "Status unknown" and
   their GitHub link, never an assumed result.
-- **Desktop app.** `bun run desktop` (`scripts/desktop.ts`) opens EasyActions in its own window: if
+- **The website in its own window** (not the desktop app of [§13](#13-desktop-app)). `bun run desktop`
+  (`scripts/desktop.ts`) opens EasyActions without browser tabs: if
   nothing answers on `APP_ORIGIN/health` with `service: "pipliner"`, it builds, starts
   `bun server/index.ts` detached from the terminal (output in `desktop-server.log`, git-ignored; it
   prints the PID to stop it), waits up to 20 s — then fails closed rather than opening a window on no
@@ -136,6 +141,8 @@ Browser ── same origin ──▶ one Bun process
 | `GET /auth/login?returnTo=/path` | `302` to GitHub's authorize page (`state` + PKCE S256); sets the short-lived flow cookie |
 | `GET /auth/callback` | checks the flow, exchanges the code, opens the session in the database and sets its cookie (`SESSION_MAX_DAYS`), `303` to `returnTo`; on failure `303 /login?error=<code>` |
 | `POST /auth/logout` | closes this browser's session (database and cookie), revokes its GitHub token, `204`; needs the app's `Origin` |
+| `GET /auth/desktop/start?port=&challenge=` | opened in the browser by the desktop app: the same sign-in as `/auth/login`, with GitHub's choice of account always shown; `400` unless `port` is 1024–65535 and `challenge` a base64url SHA-256. `/auth/callback` then answers `303` to `http://127.0.0.1:<port>/signed-in` with a one-time `code` or an `error`, and opens no session in the browser |
+| `POST /auth/desktop/session` | body `{code, verifier}`: opens the desktop app's session, `204` and its cookie; `401` for any code that is unknown, used, older than 60 seconds or not its own; needs the app's `Origin` (`domain/desktopContract.ts`, [SECURITY.md §3](SECURITY.md#3-sign-in-and-sessions-stay-signed-in)) |
 | `GET /api/session` | `200 {"user":{"login","avatarUrl","role"},"secondFactor","expiresAt","limits":{"dispatchMaxTargets","runPollMinSeconds","runTrackMaxMinutes"}}` or `401`; `secondFactor` = `setup`, `verify` or `verified`; `expiresAt` = end of the session; never a token |
 | every other `/api/*` | `403 second_factor_required` until today's code is given (only the five routes of [SECURITY.md §4](SECURITY.md#4-the-daily-code-two-step-verification-m6) are open before it) |
 | `GET /api/setup` · `POST /api/setup/test` · `POST /api/setup/github` | no session: `{required}`; with a setup code from `bun run settings:setup-code`, test then save the GitHub connection (`204`); `404` once set up. Without a connection every other `/api/*` answers `503 setup_required` ([SECURITY.md §7](SECURITY.md#7-settings-and-administration-m7)) |
@@ -162,7 +169,7 @@ Browser ── same origin ──▶ one Bun process
 | `POST /api/dispatches` | body `{targets: [{owner, repo, workflowId, ref}]}` (1 to `DISPATCH_MAX_TARGETS`, else `400`); needs the app's `Origin`; `200 {outcomes}` in request order, duplicates removed: `dispatched {runId, htmlUrl}` · `rejected {code}` · `not_attempted {code}` · `unknown {code}` (`domain/dispatchContract.ts`) |
 | unknown `/api/*` | `401` without a session, else `404` |
 | unknown `/auth/*` | `404` |
-| `GET /icons/icon-192.png`, `/icons/icon-512.png`, `/icons/icon-maskable-512.png` | the desktop app's icons (fixed addresses, named by the manifest) |
+| `GET /icons/icon-192.png`, `/icons/icon-512.png`, `/icons/icon-maskable-512.png` | the installed website's icons (fixed addresses, named by the manifest) |
 | `GET /manifest-<hash>.webmanifest`, `/favicon-<hash>.svg` | the manifest and the tab icon, hashed by the build (`application/manifest+json`, `image/svg+xml`) |
 | any other path | the web app (`index.html`); its router shows the page, or its 404 page |
 
@@ -189,7 +196,9 @@ The browser holds the session cookie (a random id) and two preferences, deleted 
 the last organization opened (`app/stores/last-org.ts`) and the pipeline chosen for each repository
 (`app/stores/pipeline-choice.ts`). The web app keeps its selection, the runs it
 follows and a 60-second read cache in memory only: a reload clears them, and sign-out reloads the page
-(`app/layouts/dashboard.ts`), so no timer keeps polling for a session that has ended.
+(`app/layouts/dashboard.ts`), so no timer keeps polling for a session that has ended. The desktop app
+keeps its session cookie and the same two preferences on the computer
+([SECURITY.md §1](SECURITY.md#1-what-easyactions-stores)).
 
 ## 6. Configuration
 
@@ -202,7 +211,7 @@ database, never in `.env`: entered on `/setup`, then on the Settings page ([SECU
 |---|---|
 | `HOST` | Interface to bind. `127.0.0.1` outside a container, never `0.0.0.0` from a host |
 | `PORT` | Port serving both the app and its API |
-| `APP_ORIGIN` | Exact public origin; builds the GitHub callback URL and is the only accepted `Origin` on POST. https, or http on loopback |
+| `APP_ORIGIN` | Exact public origin; builds the GitHub callback URL and is the only accepted `Origin` on POST. https, or http on loopback. The desktop app reads the same name to find its server ([§13](#13-desktop-app)) |
 | `SESSION_SECRET` | ≥ 32 characters; the sign-in flow cookie's key is its SHA-256 (`openssl rand -base64 32`) |
 | `DATA_ENCRYPTION_KEY` | ≥ 32 characters, not the same as `SESSION_SECRET`; encrypts the GitHub tokens in the database (HKDF-SHA256). Changing it signs everybody out |
 | `DATABASE_PATH` | the SQLite file, created by `bun run db:migrate` (server stopped) |
@@ -232,6 +241,8 @@ database, never in `.env`: entered on `/setup`, then on the Settings page ([SECU
 | GitHub refuses or fails the exchange (incl. HTTP 200 + `error`), or `/user` fails | **Closed**: no session; the token, if any, is revoked | `server/routers/auth.ts` |
 | GitHub App issues a non-expiring token | **Closed**: token revoked, `/login?error=config` | `server/routers/auth.ts` |
 | POST without the app's exact `Origin` (missing included) | **Closed**: `403` | `server/middleware/originGuard.ts` |
+| Desktop sign-in: bad port or challenge, code unknown, used, late or claimed with another verifier | **Closed**: `400` / `401`, no session; a wrong verifier destroys the code, and a GitHub token that will open no session is revoked | `server/routers/desktopAuth.ts`, `server/services/desktopSignIn.ts` |
+| The server stops while a desktop sign-in waits (60 s at most) | **Open**: the code is lost and the app asks to sign in again; the GitHub token, forgotten, expires within 8 h | `server/services/desktopSignIn.ts` |
 | Token revocation fails at sign-out | **Open**: cookie already cleared, logged; the token expires within 8 h | `server/routers/auth.ts` |
 | GitHub rejects the session's current token (401) during a request | **Closed**: session deleted, our `401`; the app goes to sign-in (`error=ended`) and comes back | `server/middleware/session.ts`, `app/services/api-client.ts` |
 | GitHub rejects a token that was refreshed during the request | **Closed** for the request (`502`, "try again"); the session stays open | `server/middleware/session.ts` |
@@ -254,6 +265,9 @@ database, never in `.env`: entered on `/setup`, then on the Settings page ([SECU
 | Timeout, network error or 5xx on one dispatch | **Closed**: never retried (a duplicate would deploy twice); outcome `unknown`, "check GitHub" | `server/adapters/githubActions.ts` |
 | The dispatch request itself gets no answer (network, 5xx) | **Closed**: no retry; the toast says the result is unknown and to check GitHub first | `app/components/repos/bulk-action-bar.ts` |
 | A live-status check fails | **Open** (read-only): the previous state stays; after 3 failures in a row, "Status unknown" + GitHub link | `app/services/run-poller.ts`, `domain/pollingPolicy.ts` |
+
+The desktop app follows the same directions; its own table is in
+[its design, §6](superpowers/specs/2026-12-27-desktop-app-design.md#6-when-something-fails).
 
 ## 8. Security
 
@@ -381,7 +395,7 @@ Ctrl+C and start it again: `.env` is read only at start.
 bun run dev
 ```
 
-**Open as a desktop app** — one command, from the repository root. It reuses a running server (for
+**Open the website in its own window** — one command, from the repository root. It reuses a running server (for
 example `bun run dev`) or builds and starts one in the background, then opens EasyActions in its own
 Brave window:
 
@@ -391,6 +405,9 @@ bun run desktop
 
 To also get it in the app menu, install it once from that window or from Brave: the install icon at the
 right of the address bar, or the browser menu. Keep the server running while you use it.
+
+**The desktop app** is another program, built with Rust: [README › Desktop app](../README.md#desktop-app)
+lists what it needs and how to start it.
 
 Production mode — stop the dev server first (same port), and run from the repository root:
 
@@ -405,9 +422,72 @@ Check gate (all must pass before a change is done):
 bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && bun audit --audit-level=high
 ```
 
+And for the desktop app, in `desktop/`:
+
+```bash
+cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
+```
+
 ## 12. Planned (not implemented)
 
-Nothing is planned now: M5 to M8, approved on 25 September 2026, are delivered. Decisions kept for what
+M5 to M8, approved on 25 September 2026, are delivered. The desktop app's next two steps are described in
+[its design, §1](superpowers/specs/2026-12-27-desktop-app-design.md#1-why) and not approved yet. Decisions kept for what
 comes next: GitHub App with organization scope only, one branch per
 repository per run, plain `fetch` adapters instead of Octokit (no hidden retries of non-idempotent
 dispatches), code comments and test names in French, UI and documentation in English.
+
+## 13. Desktop app
+
+`desktop/` is a native window for Linux on the same server, written in Rust with gpui-kit. Its
+[design](superpowers/specs/2026-12-27-desktop-app-design.md) gives the reasons, each screen, the sign-in
+step by step and what happens on each failure. This section says how it holds together.
+
+```
+desktop/src/
+  config.rs         the server's address, and the file of preferences
+  server_api.rs     the only file that calls the server
+  server_types.rs   what travels between them, generated from domain/
+  sign_in.rs        the sign-in through the browser, and the system's secret storage
+  run_plan.rs       what starts
+  run_tracker.rs    follows what was started
+  screens/          what you see: frame, sign-in and daily code, repositories, confirmation, results
+```
+
+- **No new power.** Besides its sign-in, it calls the website's own routes (§4), and the server checks
+  every request as it does for a browser: session, daily code, `Origin`, names, limits. It never talks to
+  GitHub and never receives a GitHub token.
+- **The server's address** is `APP_ORIGIN`: from the environment, else from `~/.config/easyactions/env`, the
+  file that the packages create. Same rule as on the server: https, or http on this computer. A missing or
+  wrong address is said on the screen, never replaced (fail closed).
+- **`domain/` stays the single owner.** `bun scripts/desktopTypes.ts` reads its TypeScript and writes
+  `desktop/src/server_types.rs`. `tests/unit/desktopTypes.test.ts` fails when that file is out of date.
+- **Five rules written twice — written exception to CLAUDE.md §6.1.** What starts
+  (`domain/dispatchPlan.ts`), how often a run is checked (`pollingPolicy.ts`), what a state is called
+  (`runStatus.ts`), search and filters (`repoQuery.ts`), and which organization opens first
+  (`defaultOrg.ts`) must run on the computer, where TypeScript cannot. The same script writes examples of
+  their results into `desktop/tests/domain_examples.json`, and `desktop/tests/domain_rules.rs` replays them: a rule
+  changed on one side only fails a test. After a change in `domain/`, run the script, then the app's checks.
+- **Nothing is sent twice.** A start is never sent again, whatever happens. Each POST opens a new
+  connection, because a kept one can be dead without anybody knowing: the send would fail before leaving,
+  and the screen would say that pipelines may have started.
+- **Follow-up.** The window stays open all day, so nothing on it may stay false. What was started from it is
+  checked at the same pace as on the website (§3). Where the website stops (three missed checks in a row, or
+  `runTrackMaxMinutes`), the app slows down: the same rule, with a minimum of one minute (the server's when
+  it is longer) and the first three failures not counted. Past that point, a run that a check does not
+  confirm says "Status unknown". A run started elsewhere is read again while its row is on screen and it is
+  not finished: every minute, then less often the longer it lasts, up to ten minutes. The time the computer
+  sleeps counts, so such a row is read again soon after it wakes up. In GitHub requests, a check costs one
+  per repository, and a row read again costs two.
+- **Look.** `desktop/assets/theme.json` owns the colours; `desktop/tests/look.rs` checks every text and
+  every status sign on every background against WCAG AA. The logo is copied from `app/ui/brand-mark.ts`
+  with its own green, and its turning gear is the only sign of waiting. The fonts are inside the program;
+  their licences are in `desktop/assets/fonts/`.
+- **One title bar.** The window asks to draw its own frame (`window_options` in `desktop/src/lib.rs`),
+  because its top bar already holds the title. Otherwise a desktop such as KDE adds its own bar above it.
+  The desktop still decides which window buttons exist.
+- **Tests** never start a workflow and never reach GitHub: the app runs in gpui's test windows, in front of
+  a local fake server. The test `pictures` draws every screen off screen, in light and dark and at each
+  window size; `EASYACTIONS_PICTURES=<folder> cargo test --locked --test pictures` keeps the pictures.
+- **Limits.** Linux only, and no package yet. One workflow per repository in one run (the website can start
+  several). Without a Vulkan driver it says so and stops: the website remains. On an X11 desktop without
+  compositing, a black band surrounds the window: gpui 0.3.0 leaves room there for a shadow it cannot draw.

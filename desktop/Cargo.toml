@@ -1,0 +1,53 @@
+[package]
+name = "easyactions-desktop"
+version = "0.1.0"
+edition = "2024"
+# Seule version de Rust prise en charge : la CI installe celle-ci (.github/workflows/ci.yml).
+rust-version = "1.100.1"
+license = "Apache-2.0"
+publish = false
+
+# Versions exactes, comme dans package.json. gpui-kit utilise déjà six de ces bibliothèques.
+[dependencies]
+base64 = "=0.23.1"
+getrandom = { version = "=0.4.4", features = ["std"] }
+gpui-kit = "=1.1.0"
+jiff = { version = "=1.1.1", default-features = false, features = ["std"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+# `platform-verifier` : les certificats de confiance du système, donc aussi celui d'une entreprise.
+ureq = { version = "=3.6.1", default-features = false, features = ["gzip", "json", "platform-verifier", "rustls"] }
+
+[dev-dependencies]
+gpui-kit = { version = "=1.1.0", features = ["test-support"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Pas d'informations de débogage pour les bibliothèques : elles rempliraient presque à elles seules le disque
+# d'une machine de la CI (14 Go), répétées dans chaque fichier de test.
+[profile.dev.package."*"]
+debug = false
+
+# Sans optimisation, le dessin de l'interface est trop lent pour être utilisable pendant le développement.
+[profile.dev.package]
+cosmic-text = { opt-level = 3 }
+gpui = { opt-level = 3 }
+gpui-base = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui-kit = { opt-level = 3 }
+gpui-kit-assets = { opt-level = 3 }
+gpui_platform = { opt-level = 3 }
+gpui_platform_linux = { opt-level = 3 }
+gpui_renderer_wgpu = { opt-level = 3 }
+taffy = { opt-level = 3 }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+# Dessine chaque écran hors de la fenêtre : la carte graphique s'utilise depuis le fil principal.
+[[test]]
+name = "pictures"
+harness = false

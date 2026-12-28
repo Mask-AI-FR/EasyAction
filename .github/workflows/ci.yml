@@ -1,5 +1,6 @@
 # Portail de vérification du dépôt, sur chaque poussée et chaque PR vers `main`.
-# La même commande que README.md et .claude/rules/pipliner.md documentent, mot pour mot.
+# Les mêmes commandes que README.md et .claude/rules/pipliner.md documentent, mot pour mot : une tâche
+# pour le serveur et le site, une pour l'application de bureau.
 name: CI
 
 on:
@@ -56,3 +57,63 @@ jobs:
       # commande lue ici soit celle que README.md donne, sans variante.
       - name: Check gate
         run: bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && bun audit --audit-level=high
+
+  # L'application de bureau (`desktop/`), à part : elle est en Rust, et bien plus longue à construire
+  # que tout le reste. Une panne de l'une des deux tâches ne cache pas le résultat de l'autre.
+  desktop:
+    name: Desktop app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # De quoi construire une fenêtre Wayland et X11, puis un pilote Vulkan qui dessine sans carte
+      # graphique : le test `pictures` dessine chaque écran pour de vrai.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libvulkan1 mesa-vulkan-drivers
+
+      # `rust-version` dans `desktop/Cargo.toml` est le seul propriétaire de la version de Rust (§6.1). La
+      # version du système entre dans la clé du cache : ce qui est construit sur l'une ne sert pas sur l'autre.
+      - name: Install Rust
+        id: rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' desktop/Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --component clippy --component rustfmt
+          rustup default "$version"
+          . /etc/os-release
+          echo "system=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
+
+      # Les bibliothèques déjà construites, gardées d'un passage à l'autre : elles ne changent qu'avec ces
+      # deux fichiers (14 minutes sans, 4 avec, mesuré le 28 décembre 2026 sur quatre cœurs). ÉCHEC OUVERT :
+      # sans cache, tout est reconstruit et le résultat est le même, plus tard. Une PR lit le cache de
+      # `main`, jamais l'inverse.
+      - name: Libraries already built
+        id: libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            desktop/target
+          key: desktop-${{ steps.rust.outputs.system }}-${{ hashFiles('desktop/Cargo.toml', 'desktop/Cargo.lock') }}
+
+      # La commande documentée, inchangée. Le programme est aussi construit seul : les bibliothèques de
+      # test activent des options qui peuvent manquer au vrai programme sans que rien ne le dise.
+      - name: Desktop checks
+        working-directory: desktop
+        run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
+
+      # Le cache est écrit après la dernière étape. Nos propres programmes pèsent la moitié du dossier et
+      # changent à chaque poussée : ils n'y entrent pas.
+      - name: Keep only the libraries for the cache
+        if: steps.libraries.outputs.cache-hit != 'true'
+        working-directory: desktop
+        run: cargo clean --locked --workspace

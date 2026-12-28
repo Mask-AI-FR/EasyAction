@@ -67,3 +67,18 @@ export const CallbackQuery = z.object({
   state: z.string().min(1).max(512).optional(),
   error: z.string().max(128).optional(),
 });
+
+/** 32 octets en base64url : un secret aléatoire, ou un SHA-256. */
+const Base64Url256 = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+/**
+ * Paramètres de `GET /auth/desktop/start`. L'application ne choisit que son port, au-dessus de ceux
+ * que le système réserve (1024) : l'hôte du retour est toujours la boucle locale.
+ */
+export const DesktopStartQuery = z.object({
+  port: z.string().regex(/^\d{4,5}$/).transform(Number).pipe(z.number().int().min(1024).max(65_535)),
+  challenge: Base64Url256,
+});
+
+/** Corps de `POST /auth/desktop/session`. */
+export const DesktopSessionBody = z.object({ code: Base64Url256, verifier: Base64Url256 });

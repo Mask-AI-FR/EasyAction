@@ -9,8 +9,12 @@ anything.
 - Bun, Hono, zod, TypeScript 5.9.3; web app = TiniJS (`@tinijs/core`, `@tinijs/router`,
   `@tinijs/store`) on Lit; Tailwind v4 via `bun-plugin-tailwind`. Check `package.json` before assuming a
   library exists. Every version is pinned exactly; never add a dependency without approval.
+- Desktop app (`desktop/`) = Rust 1.100.1 and gpui-kit 1.1.0; its libraries are in `desktop/Cargo.toml`,
+  pinned with `=`.
 - Check gate, all must pass:
   `bun install --frozen-lockfile && bun run typecheck && bun test && bun run build && bun audit --audit-level=high`
+- Desktop checks, in `desktop/`, all must pass when `desktop/` or `domain/` changed:
+  `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked`
 - Never run a bare `bun install` once `bun.lock` exists unless a dependency change was approved.
 
 ## Conventions
@@ -69,6 +73,20 @@ anything.
   its turning gear is the only loading indicator (`brandLoader` for page waits, `brandSpinner` for buttons
   and toasts). The start screen in `app/index.html` copies its drawing; `tests/unit/bootScreen.test.ts`
   keeps the two identical.
+
+## Desktop app (`desktop/`)
+
+- Only `src/server_api.rs` calls the server; the app never talks to GitHub. A start is never sent twice.
+- `src/server_types.rs` and `tests/domain_examples.json` are generated: never edit them. After a change in
+  `domain/`, run `bun scripts/desktopTypes.ts`, then the desktop checks: five rules of `domain/` are also
+  written in Rust, and those examples keep them identical.
+- The session cookie goes only to the system's secret storage. The app writes one file, `desktop.json`,
+  with the three preferences of `src/config.rs`, and prints nothing about the person or their repositories.
+- Colours live in `assets/theme.json` (contrast-tested by `tests/look.rs`), text sizes in
+  `src/screens/look.rs`. The turning gear (`brand_mark`) is the only loading indicator; no message
+  disappears by itself.
+- A new screen or state gets its picture in `tests/pictures/`; look at it in light and dark
+  (`EASYACTIONS_PICTURES=<folder>` keeps the files).
 
 ## Safety
 

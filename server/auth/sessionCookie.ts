@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { EncryptJWT, errors, jwtDecrypt } from "jose";
 import { z } from "zod";
+import type { DesktopTarget } from "../../domain/desktopContract.ts";
 
 /**
  * Cookies de Pipliner : leurs noms et attributs, et le cookie chiffré (JWE `dir` + `A256GCM`) du flux
@@ -15,6 +16,8 @@ export interface OAuthFlow {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnTo: string;
+  /** Connexion demandée par l'application de bureau : c'est à elle, et non au site, qu'on revient. */
+  readonly desktop?: DesktopTarget;
 }
 
 export interface CookiePolicy {
@@ -31,6 +34,7 @@ const FlowClaims = z.object({
   state: z.string().min(1),
   cv: z.string().min(1),
   rt: z.string().min(1),
+  dt: z.object({ p: z.number().int(), c: z.string().min(1) }).optional(),
 });
 
 /**
@@ -59,6 +63,7 @@ export function sealOAuthFlow(flow: OAuthFlow, key: Uint8Array): Promise<string>
     state: flow.state,
     cv: flow.codeVerifier,
     rt: flow.returnTo,
+    ...(flow.desktop ? { dt: { p: flow.desktop.port, c: flow.desktop.challenge } } : {}),
   })
     .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
     .setIssuedAt()
@@ -72,7 +77,12 @@ export async function openOAuthFlow(
 ): Promise<OAuthFlow | null> {
   const claims = await decrypt(sealed, key, FlowClaims);
   if (!claims) return null;
-  return { state: claims.state, codeVerifier: claims.cv, returnTo: claims.rt };
+  return {
+    state: claims.state,
+    codeVerifier: claims.cv,
+    returnTo: claims.rt,
+    ...(claims.dt ? { desktop: { port: claims.dt.p, challenge: claims.dt.c } } : {}),
+  };
 }
 
 async function decrypt<T>(
