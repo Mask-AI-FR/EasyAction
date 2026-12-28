@@ -23,6 +23,7 @@
 </p>
 
 <p align="center">
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#installation">Installation</a> ·
@@ -43,6 +44,20 @@ repository with its branches and workflows, plus the live status of each one. Yo
 
 > EasyActions is the product name. **Pipliner** is the codename: you will still see it in the code, the
 > cookies, the `/health` answer and the logs.
+
+## Screenshots
+
+The repositories of an organization. Three are ticked and ready to run, and one is opened to show its
+workflows and the status of their latest runs.
+
+![Repositories page: three repositories ticked, the workflows of one of them with the status of their latest runs, and the Run pipelines button](docs/screenshots/website-repositories.webp)
+
+The dashboard of the same organization, over the last 30 days.
+
+![Dashboard page: people who committed, successful and failed runs, success rate, average duration, branches, and a chart of the runs per day](docs/screenshots/website-dashboard.webp)
+
+The organization, its repositories and its figures are made up. The [desktop app](#desktop-app) has
+its own pictures, further down.
 
 ## Features
 
@@ -270,6 +285,15 @@ Other admins can then be made from the Users page.
 A native window for Linux, for what you do every day: find repositories, choose a branch and a
 pipeline, run, and follow the runs live. The first setup, the dashboard, your account and the admin
 pages stay on the website; the app has links to them.
+
+![The desktop app: four repositories ticked and ready to run](docs/screenshots/desktop-repositories.webp)
+
+On the left, the question before a start. On the right, the runs followed live, in the dark theme.
+
+<p>
+  <img src="docs/screenshots/desktop-question.webp" alt="The question before four pipelines start, three of them on a default branch" width="49%">
+  <img src="docs/screenshots/desktop-results.webp" alt="Four started pipelines: one queued, two in progress, one finished" width="49%">
+</p>
 
 There is no package yet: you build it from this repository. It needs a running EasyActions server,
 [Rust](https://rustup.rs) 1.100.1, a Vulkan driver, and these packages:
