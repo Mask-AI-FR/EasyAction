@@ -46,7 +46,7 @@ All versions are pinned exactly (`bunfig.toml`: `exact = true`, `peer = false`).
 |---|---|
 | Runtime | Bun 1.3.11 (local); MaskAI images use `oven/bun:1.4.2` — deployment is not set up yet |
 | HTTP | Hono 4.13.9, one app built by `server/app.ts` |
-| Validation | zod 4.6.5, at every edge |
+| Validation | zod 4.6.6, at every edge |
 | Database | SQLite through `bun:sqlite`, built into Bun (SQLite 3.51.2 in Bun 1.3.11) — no ORM, versioned migrations |
 | Sessions | in the database, GitHub tokens encrypted with AES-256-GCM (`node:crypto`); the sign-in flow cookie is a JWE (jose 6.2.12, `dir` + `A256GCM`) |
 | Web app | TiniJS `@tinijs/core` 0.21.1, `@tinijs/router` 0.21.0, `@tinijs/store` 0.21.0 on Lit 3.3.3 |
